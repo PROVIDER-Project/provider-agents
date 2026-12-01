@@ -199,7 +199,7 @@ class TransportProviderAgent(ObservationRequirements, AbstractPROVIDERAgent):
         value = sum(source["unit_price"] * source.get("delivered", 0.0) for source in upstream)
         load = arrivals if self.transit_steps > 0 else self.stock + arrivals
         if self.transit_steps > 0:
-            arrivals, value = self._ship(upstream, planned, arrivals, value)
+            arrivals, value = self._ship(upstream, demand, arrivals, value)
         self.quantity_available = self.stock + arrivals
         self.utilisation = load / capacity if capacity > 0 else 0.0
         spare = min(sum(source.get("spare", 0.0) for source in upstream),
@@ -219,15 +219,16 @@ class TransportProviderAgent(ObservationRequirements, AbstractPROVIDERAgent):
             result["in_transit"] = [dict(slot) for slot in self.in_transit]
         return result
 
-    def _ship(self, upstream, planned, arriving, value):
-        """Load the arrivals as the newest slot and unload the oldest one."""
+    def _ship(self, upstream, ordered, arriving, value):
+        """Load the arrivals as the newest slot and unload the oldest one. An empty
+        pipeline is filled with what the buyers order, at this tick's price."""
         if not self.in_transit:
             offered = sum(source["quantity_available"] for source in upstream)
             offered_value = sum(source["unit_price"] * source["quantity_available"]
                                 for source in upstream)
             price = (value / arriving if arriving > 0
                      else offered_value / offered if offered > 0 else 0.0)
-            self.in_transit = [{"quantity": planned, "value": planned * price}
+            self.in_transit = [{"quantity": ordered, "value": ordered * price}
                                for _ in range(self.transit_steps)]
         self.in_transit.append({"quantity": arriving, "value": value})
         oldest = self.in_transit.pop(0)

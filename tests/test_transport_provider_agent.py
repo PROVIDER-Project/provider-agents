@@ -241,6 +241,14 @@ def test_pipeline_is_seeded_at_the_offer_price_when_nothing_arrives():
                                     {"quantity": 0.0, "value": 0.0}]
 
 
+def test_pipeline_is_seeded_with_what_the_buyers_order():
+    agent = pipeline(2)
+    result = ship(agent, 70.0, ordered=50.0)
+    assert result["quantity_available"] == 50.0
+    assert result["in_transit"] == [{"quantity": 50.0, "value": 500.0},
+                                    {"quantity": 70.0, "value": 700.0}]
+
+
 def test_capacity_caps_the_order_not_the_cargo_on_the_way():
     agent = pipeline(2)
     halved = {"effects": {"capacity": 0.5}}
