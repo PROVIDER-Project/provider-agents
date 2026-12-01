@@ -120,7 +120,7 @@ class TraderProviderAgent(ObservationRequirements, AbstractPROVIDERAgent):
         upstream = data_in.get("upstream", [])
         taken = sum(source.get("delivered", 0.0) for source in upstream)
         self.stock = self.quantity_available = carried(self, data_in) + taken
-        deliveries = allocate(data_in["orders"], self.stock)
+        deliveries = allocate(data_in["orders"], self.stock, self.product)
         left = self.stock - sum(entry["quantity"] for entry in deliveries)
         fields = ["stock", "quantity_available", "unit_price", "last_orders"]
         limit = None
@@ -138,7 +138,7 @@ class TraderProviderAgent(ObservationRequirements, AbstractPROVIDERAgent):
             self.unit_price = (value / taken + overhead / taken) * (1.0 + self.margin)
         elif self.stock == 0:
             self.unit_price = 0.0
-        orders = place_orders(upstream, self.baseline_orders, self.last_orders, limit)
+        orders = place_orders(upstream, self.baseline_orders, self.last_orders, limit, hard=True)
         self.last_orders = {order["key"]: order["quantity"] for order in orders}
         return {**{name: getattr(self, name) for name in fields},
                 "deliveries": deliveries, "orders": orders}

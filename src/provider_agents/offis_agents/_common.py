@@ -6,7 +6,7 @@ from typing import Any
 from ..abstract_provider_agent import AgentSpec
 from .economics import nonnegative, validate_cost_effects, validate_cost_shares
 
-SHARED_DEFAULTS = {"quantity_available": 0.0, "unit_price": 0.0, "active": True}
+SHARED_DEFAULTS = {"quantity_available": 0.0, "unit_price": 0.0, "active": True, "product": ""}
 NUMBER = {"type": "number"}
 EFFECTS = {"type": "object", "additionalProperties": NUMBER}
 
@@ -26,6 +26,7 @@ SOURCE_PROPERTIES = {
     "recipient_count": {"type": "integer"},
     "delivered": {"type": "number", "minimum": 0},
     "spare": {"type": "number", "minimum": 0},
+    "product": {"type": "string"},
 }
 UPSTREAM = {"type": "array", "items": object_schema(
     SOURCE_PROPERTIES, ("key", "quantity_available", "unit_price"),
@@ -36,7 +37,8 @@ UPSTREAM["items"]["allOf"] = [{
     "then": {"required": ["capacity"]},
 }]
 QUANTITIES = {"type": "array", "items": object_schema(
-    {"key": {"type": "string"}, "quantity": {"type": "number", "minimum": 0}},
+    {"key": {"type": "string"}, "quantity": {"type": "number", "minimum": 0},
+     "product": {"type": "string"}},
     ("key", "quantity"),
 )}
 RECEIVED = QUANTITIES
@@ -123,6 +125,10 @@ def synchronize(agent, data):
             raise ValueError(f"Unknown state field: {name!r}")
         setattr(agent, name, deepcopy(value))
     validate_economic_state(agent)
+    for order in data.get("orders", []):
+        if agent.product and order.get("product", agent.product) != agent.product:
+            raise ValueError(f"Order for {order['product']!r} sent to an agent "
+                             f"that ships {agent.product!r}")
     if agent.active and agent.role in agent.observation_roles:
         validate_cost_effects(agent.input_cost_shares, data.get("effects", {}))
 
@@ -149,16 +155,19 @@ def carried(agent, data):
     return max(0.0, agent.quantity_available - data["shipped"])
 
 
-def allocate(orders, available):
+def allocate(orders, available, product=""):
     """Fill every order in full, or scale all of them by the same factor when short."""
     total = sum(order["quantity"] for order in orders)
     scale = min(1.0, max(0.0, available) / total) if total > 0 else 0.0
-    return [{"key": order["key"], "quantity": order["quantity"] * scale}
-            for order in orders]
+    return [{"key": order["key"], "quantity": order["quantity"] * scale,
+             **({"product": product} if product else {})} for order in orders]
 
 
-def place_orders(upstream, baseline, last, limit=None):
-    """Cap the baseline per supplier, then shift last tick's shortfall to the others."""
+def place_orders(upstream, baseline, last, limit=None, hard=False):
+    """Cap the baseline per supplier, then shift last tick's shortfall to the others.
+    The shortfalls of all short suppliers are added up and shifted together, so the
+    result does not depend on their order. With hard, the shifted orders stay within
+    the limit as well."""
     keys = [source["key"] for source in upstream]
     orders = {key: baseline.get(key, 0.0) for key in keys}
     total = sum(orders.values())
@@ -166,19 +175,24 @@ def place_orders(upstream, baseline, last, limit=None):
         scale = max(0.0, limit) / total
         orders = {key: quantity * scale for key, quantity in orders.items()}
     spare = {source["key"]: source.get("spare", 0.0) for source in upstream}
-    for source in upstream:
-        unfilled = min(orders[source["key"]], max(
+    unfilled = sum(
+        min(orders[source["key"]], max(
             0.0, last.get(source["key"], 0.0) - source.get("delivered", 0.0)))
-        others = [key for key in keys if key != source["key"]]
-        for weigh in (lambda key: baseline.get(key, 0.0), lambda key: spare[key]):
-            weights = {key: weigh(key) for key in others if spare[key] > 0}
-            weights = {key: value for key, value in weights.items() if value > 0}
-            weight = sum(weights.values())
-            if unfilled <= 0 or weight == 0:
-                continue
-            for key, value in weights.items():
-                shifted = min(unfilled * value / weight, spare[key])
-                orders[key] += shifted
-                spare[key] -= shifted
-                unfilled -= shifted
-    return [{"key": key, "quantity": orders[key]} for key in keys]
+        for source in upstream if source.get("spare", 0.0) <= 0)
+    if hard and limit is not None:
+        unfilled = min(unfilled, max(0.0, max(0.0, limit) - sum(orders.values())))
+    for weigh in (lambda key: baseline.get(key, 0.0), lambda key: spare[key]):
+        weights = {key: weigh(key) for key in keys if spare[key] > 0}
+        weights = {key: value for key, value in weights.items() if value > 0}
+        weight = sum(weights.values())
+        if unfilled <= 0 or weight == 0:
+            continue
+        pool = unfilled
+        for key, value in weights.items():
+            shifted = min(pool * value / weight, spare[key])
+            orders[key] += shifted
+            spare[key] -= shifted
+            unfilled -= shifted
+    products = {source["key"]: source.get("product", "") for source in upstream}
+    return [{"key": key, "quantity": orders[key],
+             **({"product": products[key]} if products[key] else {})} for key in keys]

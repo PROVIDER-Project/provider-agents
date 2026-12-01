@@ -21,7 +21,7 @@ Import the OFFIS implementations from `provider_agents.offis_agents`:
 | `FarmerProviderAgent` | `producer`, `consumer` | Seeded farm size, production, cost-based prices; producers ship against orders and keep the rest as stock; consumers feed up to their need from deliveries and keep any surplus, bankruptcy |
 | `TraderProviderAgent` | `wholesaler`, `feed_trader` | Allocation against orders, carried stock, storage limits, orders upstream with shortfall shifting, input-weighted pricing |
 | `ProcessProviderAgent` | `processor`, `feed_manufacturer` | Conversion, capacity effects, carried input stock, allocation against orders, orders upstream capped by throughput, pricing |
-| `TransportProviderAgent` | `land_transport`, `sea_transport` | Forwards its buyers' orders by baseline share, capacity, passes on everything that arrives, freight prices |
+| `TransportProviderAgent` | `land_transport`, `sea_transport` | Forwards its buyers' orders by baseline share, capacity, passes on everything that arrives or keeps it while no buyer orders, freight prices |
 
 These implementations build on the original simenv decision rules, including
 NumPy's seeded size draws, arithmetic order and early-return state patches.
@@ -204,21 +204,37 @@ Additional step output:
   the agent is short.
 - `orders` (on orders): records with `key` (the source) and `quantity` for
   the next step.
+- `spare` (transports, on orders): what the transport can still pass on from
+  its sources, the sum of their `spare` capped by its free capacity in this
+  step.
 
 Additional state: `stock`, `baseline_orders` and `last_orders` (source key to
-quantity). A buyer orders its baseline from each source. What a source left
-unfilled in the previous step is moved to the other sources that report
-`spare`, and whatever no source holds is dropped. The total is capped by what
-the buyer can take: throughput for processes, free storage for wholesalers,
-the baseline need for consumers and capacity for transports. Feed traders
-have no cap.
+quantity). A buyer orders its baseline from each source. What the sources
+left unfilled in the previous step is added up and moved to the other sources
+that report `spare` in one go, split by their baseline share and then by their
+remaining `spare`, so the result does not depend on the order of the sources.
+Whatever no source holds is dropped. A source that delivered less
+but still reports `spare` itself is late, not out, so nothing is moved away
+from it. The baseline is capped by what the buyer can take: throughput for
+processes, free storage for wholesalers, the baseline need for consumers and
+capacity for transports. Feed traders have no cap. Free storage is a hard
+cap: a wholesaler moves only as much as still fits, so its orders never
+exceed its free storage. The other caps limit the baseline only, and what a
+shift brings above them is kept as stock and lowers the next step's cap.
 
 On orders a consumer uses at most its baseline need per step and keeps the
 rest as `stock`. `feed_received` is what arrived and `livestock_output` what
 was used. A transport passes on everything that arrives and forwards the sum
-of its buyers' orders to its own sources. `peer_count`, `recipient_count`,
-wholesaler `base_yield` on source records, `route_weights` and
-`upstream_updates` belong to the take rules and are not used on orders.
+of its buyers' orders to its own sources. It reports its sources' `spare` as
+its own, so buyers further down see stock held behind it.
+When it gets no orders at all (`orders: []`), it keeps what arrives as
+`stock` and passes it on with the next arrivals once a buyer orders again, so
+nothing is lost while a destination is inactive. Its `utilisation` can then
+exceed 1. Orders of quantity 0 still count as orders: it then splits what
+arrives equally between those buyers and keeps nothing. The
+purchase price is averaged over new arrivals only. `peer_count`,
+`recipient_count`, wholesaler `base_yield` on source records, `route_weights`
+and `upstream_updates` belong to the take rules and are not used on orders.
 
 With `transit_steps` above 0 a transport on orders holds what arrives in
 `in_transit`: `transit_steps` slots, oldest first, each with `quantity` and
@@ -240,11 +256,27 @@ What a host has to do to run on orders:
 2. Set `baseline_orders` and `last_orders` on every buyer before the first
    step. An agent without a baseline orders nothing.
 3. Pass each agent the previous step's `orders` from its buyers, and
-   `delivered` and `spare` on its source records.
+   `delivered`, `spare` and, if products are used, `product` on its source
+   records. For a transport source, use the `spare` it returned. When a source
+   delivers to several buyers, give each buyer only its share of the source's
+   `spare`, otherwise buyers further down count the same stock more than once.
 4. Book the returned `deliveries` and hand the returned `orders` to the
    sources in the next step.
-5. Strip `received`, `deliveries` and `orders` before applying the returned
-   patch to local state.
+5. Strip `received`, `deliveries`, `orders` and `spare` before applying the
+   returned patch to local state.
+
+#### Products
+
+Every agent has a `product` setting, what it ships. A process also takes
+`input_product`, what it expects from its sources. Both are optional. An empty
+value means the host does not use products, and no field is added or checked.
+
+- Source records may carry `product`. An agent orders with its source's
+  product, so each record in `orders` carries the `product` of that source.
+- Each record in `deliveries` carries the agent's own `product`.
+- One product per link. An order for another product than the agent ships, or
+  a source that ships something else than a process's `input_product`, raises
+  `ValueError`.
 
 ### Optional host observation helper
 
