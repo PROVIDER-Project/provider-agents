@@ -56,7 +56,8 @@ class TransportProviderAgent(ObservationRequirements, AbstractPROVIDERAgent):
             "route_weights": {"type": "object", "additionalProperties": {}},
         },
         output_extra={"upstream_updates": {"type": "array", "items": UPDATE_SCHEMA},
-                      "spare": {"type": "number", "minimum": 0}},
+                      "spare": {"type": "number", "minimum": 0},
+                      "incoming": {"type": "number", "minimum": 0}},
         patches=(("quantity_available", "utilisation", "unit_price"),
                  ("quantity_available", "utilisation", "unit_price", "last_orders", "stock"),
                  ("quantity_available", "utilisation", "unit_price", "last_orders", "stock",
@@ -217,6 +218,11 @@ class TransportProviderAgent(ObservationRequirements, AbstractPROVIDERAgent):
                   "deliveries": deliveries, "orders": orders, "spare": spare}
         if self.transit_steps > 0:
             result["in_transit"] = [dict(slot) for slot in self.in_transit]
+        incoming = sum(source.get("incoming", 0.0) for source in upstream)
+        if self.transit_steps > 0:
+            incoming += sum(slot["quantity"] for slot in self.in_transit)
+        if incoming > 0:
+            result["incoming"] = incoming
         return result
 
     def _ship(self, upstream, ordered, arriving, value):

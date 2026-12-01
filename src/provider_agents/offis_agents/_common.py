@@ -26,6 +26,7 @@ SOURCE_PROPERTIES = {
     "recipient_count": {"type": "integer"},
     "delivered": {"type": "number", "minimum": 0},
     "spare": {"type": "number", "minimum": 0},
+    "incoming": {"type": "number", "minimum": 0},
     "product": {"type": "string"},
 }
 UPSTREAM = {"type": "array", "items": object_schema(

@@ -1,4 +1,5 @@
 import copy
+import itertools
 
 import jsonschema
 import pytest
@@ -115,8 +116,9 @@ def test_unused_weights_are_not_validated_and_convertible_weights_work():
     assert result["quantity_available"] == 70.0
 
 
-def arrived(key, delivered, spare=0.0, price=10.0):
-    return source(key, delivered, price, delivered=delivered, spare=spare)
+def arrived(key, delivered, spare=0.0, price=10.0, incoming=0.0):
+    extra = {"incoming": incoming} if incoming > 0 else {}
+    return source(key, delivered, price, delivered=delivered, spare=spare, **extra)
 
 
 def forwarding(role, baseline, **params):
@@ -247,6 +249,40 @@ def test_pipeline_is_seeded_with_what_the_buyers_order():
     assert result["quantity_available"] == 50.0
     assert result["in_transit"] == [{"quantity": 50.0, "value": 500.0},
                                     {"quantity": 70.0, "value": 700.0}]
+
+
+def test_a_lane_reports_its_cargo_at_sea_as_incoming():
+    agent = pipeline(3)
+    assert ship(agent, 70.0)["incoming"] == 210.0
+    assert ship(agent, 40.0)["incoming"] == 180.0
+
+
+def test_a_lane_adds_what_is_incoming_to_it_to_its_own_cargo():
+    agent = pipeline(2)
+    result = agent.step({"orders": [{"key": "rotterdam", "quantity": 70.0}],
+                         "upstream": [arrived("route", 70.0, incoming=30.0)]})
+    assert result["incoming"] == 2 * 70.0 + 30.0
+
+
+def test_a_port_passes_on_what_is_incoming_to_it_in_any_order():
+    records = [arrived("a", 70.0, incoming=1190.0), arrived("b", 100.0, incoming=1700.0),
+               arrived("c", 100.0, incoming=1700.0)]
+    for upstream in itertools.permutations(records):
+        agent = forwarding("land_transport", {"a": 70.0, "b": 100.0, "c": 100.0},
+                           capacity=300.0)
+        result = agent.step({"orders": [{"key": "mill", "quantity": 270.0}],
+                             "upstream": list(upstream)})
+        assert result["incoming"] == pytest.approx(4590.0)
+
+
+def test_incoming_on_a_source_record_is_validated():
+    def step(incoming):
+        agent = forwarding("land_transport", {"a": 70.0}, capacity=300.0)
+        return agent.step({"orders": [{"key": "mill", "quantity": 70.0}], "upstream": [
+            source("a", 70.0, delivered=70.0, incoming=incoming)]})
+    assert "incoming" not in step(0.0)
+    with pytest.raises(jsonschema.ValidationError):
+        step(-1.0)
 
 
 def test_capacity_caps_the_order_not_the_cargo_on_the_way():
