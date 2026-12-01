@@ -193,7 +193,8 @@ Additional step input:
   ordered from this agent in the previous step.
 - On each `upstream` record: `delivered`, what that source delivered to this
   agent in the current step, and `spare`, what the source still holds after
-  its deliveries.
+  its deliveries. `incoming` (only when above 0): what is on its way to this
+  agent through that source.
 
 Additional step output:
 
@@ -206,7 +207,11 @@ Additional step output:
   the next step.
 - `spare` (transports, on orders): what the transport can still pass on from
   its sources, the sum of their `spare` capped by its free capacity in this
-  step.
+  step. With `transit_steps` above 0 the free capacity is its capacity minus
+  what it loaded this step.
+- `incoming` (transports, on orders, only when above 0): what is on its way to
+  the transport's buyers through it, the quantity in its own `in_transit`
+  slots plus its sources' `incoming`.
 
 Additional state: `stock`, `baseline_orders` and `last_orders` (source key to
 quantity). A buyer orders its baseline from each source. What the sources
@@ -243,9 +248,11 @@ the newest slot and the oldest slot is passed on, priced at its loading price
 plus the freight fee. `utilisation` is what arrived this step over effective
 capacity. Capacity caps what the transport orders, not what is already in
 transit. On the first step with an empty `in_transit` every slot is filled
-with the baseline (the sum of `baseline_orders`) at the price of what
-arrives, or at the sources' offer price when nothing arrives, so a run
-without shocks starts in a steady state. `in_transit` is returned only while
+with what its buyers order in this step (the sum of `orders`) at the price of
+what arrives, or at the sources' offer price when nothing arrives, so a run
+without shocks starts in a steady state. Without a binding cap this equals
+the baseline; when a capped buyer orders less than the transport carried in
+the warm-up, the pipeline starts at the order. `in_transit` is returned only while
 `transit_steps` is above 0. The host keeps it and passes it back in `state`.
 With `transit_steps` 0 nothing changes.
 
@@ -256,14 +263,15 @@ What a host has to do to run on orders:
 2. Set `baseline_orders` and `last_orders` on every buyer before the first
    step. An agent without a baseline orders nothing.
 3. Pass each agent the previous step's `orders` from its buyers, and
-   `delivered`, `spare` and, if products are used, `product` on its source
-   records. For a transport source, use the `spare` it returned. When a source
-   delivers to several buyers, give each buyer only its share of the source's
-   `spare`, otherwise buyers further down count the same stock more than once.
+   `delivered`, `spare`, `incoming` and, if products are used, `product` on
+   its source records. For a transport source, use the `spare` and `incoming`
+   it returned. When a source delivers to several buyers, give each buyer only
+   its share of the source's `spare` and `incoming`, otherwise buyers further
+   down count the same stock more than once.
 4. Book the returned `deliveries` and hand the returned `orders` to the
    sources in the next step.
-5. Strip `received`, `deliveries`, `orders` and `spare` before applying the
-   returned patch to local state.
+5. Strip `received`, `deliveries`, `orders`, `spare` and `incoming` before
+   applying the returned patch to local state.
 
 #### Products
 
