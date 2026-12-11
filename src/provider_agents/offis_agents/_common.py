@@ -44,8 +44,8 @@ QUANTITIES = {"type": "array", "items": object_schema(
 )}
 RECEIVED = QUANTITIES
 TRANSIT_SLOTS = {"type": "array", "items": object_schema(
-    {"quantity": {"type": "number", "minimum": 0},
-     "value": {"type": "number", "minimum": 0}},
+    # value is quantity x loading price; prices may be signed, as on sources.
+    {"quantity": {"type": "number", "minimum": 0}, "value": NUMBER},
     ("quantity", "value"),
 )}
 

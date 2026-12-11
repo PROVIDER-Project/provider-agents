@@ -190,6 +190,7 @@ FEE_70 = 20.0 / 70.0 * 1.1
 
 
 def pipeline(steps, role="sea_transport", **params):
+    params.setdefault("transit_delay", True)
     return forwarding(role, {"route": 70.0}, transit_steps=steps, **params)
 
 
@@ -205,6 +206,15 @@ def test_zero_transit_steps_keeps_todays_forward():
         expected = ship(plain, delivered)
         assert ship(zero, delivered) == expected
         assert "in_transit" not in expected
+
+
+def test_transit_steps_without_the_opt_in_keep_todays_forward():
+    plain = forwarding("sea_transport", {"route": 70.0})
+    legacy = pipeline(60, transit_delay=False)
+    for delivered in (70.0, 40.0, 90.0, 70.0):
+        expected = ship(plain, delivered)
+        assert ship(legacy, delivered) == expected
+    assert legacy.in_transit == []
 
 
 @pytest.mark.parametrize("role", ["sea_transport", "land_transport"])
@@ -305,6 +315,46 @@ def test_pipeline_conserves_volume():
         assert before + delivered == pytest.approx(after + result["quantity_available"])
         assert sum(entry["quantity"] for entry in result["deliveries"]) == pytest.approx(
             result["quantity_available"])
+
+
+SLOT = {"quantity": 70.0, "value": 700.0}
+
+
+@pytest.mark.parametrize("slots", [1, 2, 4])
+def test_setup_rejects_a_pipeline_of_the_wrong_length(slots):
+    with pytest.raises(ValueError, match="in_transit holds"):
+        pipeline(3, in_transit=[SLOT] * slots)
+
+
+@pytest.mark.parametrize("delay", [True, False])
+def test_step_rejects_a_checkpoint_of_the_wrong_length(delay):
+    agent = pipeline(3, transit_delay=delay)
+    with pytest.raises(ValueError, match="in_transit holds 1 slots, transit_steps is 3"):
+        ship(agent, 70.0, state={"in_transit": [SLOT]})
+    with pytest.raises(ValueError, match="in_transit holds 3 slots, transit_steps is 2"):
+        ship(pipeline(3, transit_delay=delay), 70.0,
+             state={"transit_steps": 2, "in_transit": [SLOT] * 3})
+
+
+def test_a_checkpoint_of_the_right_length_resumes_and_empty_seeds():
+    agent = pipeline(3)
+    restored = [{"quantity": 10.0, "value": 100.0}, SLOT, SLOT]
+    result = ship(agent, 70.0, state={"in_transit": restored})
+    assert result["quantity_available"] == 10.0
+    assert len(result["in_transit"]) == 3
+    seeded = ship(pipeline(3), 70.0, state={"in_transit": []})
+    assert seeded["in_transit"] == [SLOT] * 3
+
+
+def test_a_negative_price_survives_a_delayed_trip():
+    agent = pipeline(2)
+    ship(agent, 70.0)
+    loaded = ship(agent, 10.0, price=-1.0)
+    assert {"quantity": 10.0, "value": -10.0} in loaded["in_transit"]
+    ship(agent, 70.0)
+    unloaded = ship(agent, 70.0)
+    assert unloaded["quantity_available"] == 10.0
+    assert unloaded["unit_price"] == pytest.approx(-1.0 + 20.0 / 10.0 * 1.1)
 
 
 def test_transit_slots_are_validated():

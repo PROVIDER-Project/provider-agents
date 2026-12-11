@@ -38,7 +38,7 @@ class TransportProviderAgent(ObservationRequirements, AbstractPROVIDERAgent):
     defaults = {
         **SHARED_DEFAULTS, "role": "", "fixed_costs": 0.0, "capacity": 0.0,
         "utilisation": 0.0, "utilisation_threshold": 0.8, "transit_steps": 0,
-        "margin_transport": 0.0,
+        "transit_delay": False, "margin_transport": 0.0,
         "input_cost_shares": {"energy": 1.0},
         "baseline_orders": {}, "last_orders": {}, "stock": 0.0, "in_transit": [],
     }
@@ -66,6 +66,7 @@ class TransportProviderAgent(ObservationRequirements, AbstractPROVIDERAgent):
 
     def _setup(self, data_in: dict[str, Any]) -> dict[str, Any]:
         initialize(self, data_in)
+        self._validate_transit()
         self.quantity_available = self.capacity
         if self.capacity > 0:
             self.unit_price = (self.fixed_costs / self.capacity) * (1.0 + self.margin_transport)
@@ -73,6 +74,7 @@ class TransportProviderAgent(ObservationRequirements, AbstractPROVIDERAgent):
 
     def _step(self, data_in: dict[str, Any]) -> dict[str, Any]:
         synchronize(self, data_in)
+        self._validate_transit()
         if not self.active:
             return {}
         if "orders" in data_in:
@@ -91,6 +93,18 @@ class TransportProviderAgent(ObservationRequirements, AbstractPROVIDERAgent):
         if len(adjacency.get(name, ())) > 1:
             return self._admit_cheapest(data_in)
         return self._move(data_in)
+
+    @property
+    def _delays(self):
+        """The pipeline runs only when the host opts in with transit_delay."""
+        return self.transit_delay and self.transit_steps > 0
+
+    def _validate_transit(self):
+        if self.transit_steps < 0:
+            raise ValueError("transit_steps must not be negative")
+        if self.in_transit and len(self.in_transit) != self.transit_steps:
+            raise ValueError(f"in_transit holds {len(self.in_transit)} slots, "
+                             f"transit_steps is {self.transit_steps}")
 
     def _route_share(self, data, name):
         adjacency = data.get("adjacency", {})
@@ -198,8 +212,8 @@ class TransportProviderAgent(ObservationRequirements, AbstractPROVIDERAgent):
         capacity = self.capacity * effective(data, "capacity")
         arrivals = sum(source.get("delivered", 0.0) for source in upstream)
         value = sum(source["unit_price"] * source.get("delivered", 0.0) for source in upstream)
-        load = arrivals if self.transit_steps > 0 else self.stock + arrivals
-        if self.transit_steps > 0:
+        load = arrivals if self._delays else self.stock + arrivals
+        if self._delays:
             arrivals, value = self._ship(upstream, demand, arrivals, value)
         self.quantity_available = self.stock + arrivals
         self.utilisation = load / capacity if capacity > 0 else 0.0
@@ -216,10 +230,10 @@ class TransportProviderAgent(ObservationRequirements, AbstractPROVIDERAgent):
         self.last_orders = {order["key"]: order["quantity"] for order in orders}
         result = {**self._result(), "last_orders": self.last_orders, "stock": self.stock,
                   "deliveries": deliveries, "orders": orders, "spare": spare}
-        if self.transit_steps > 0:
+        if self._delays:
             result["in_transit"] = [dict(slot) for slot in self.in_transit]
         incoming = sum(source.get("incoming", 0.0) for source in upstream)
-        if self.transit_steps > 0:
+        if self._delays:
             incoming += sum(slot["quantity"] for slot in self.in_transit)
         if incoming > 0:
             result["incoming"] = incoming
