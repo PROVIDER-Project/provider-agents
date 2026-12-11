@@ -26,6 +26,7 @@ SOURCE_PROPERTIES = {
     "recipient_count": {"type": "integer"},
     "delivered": {"type": "number", "minimum": 0},
     "spare": {"type": "number", "minimum": 0},
+    "incoming": {"type": "number", "minimum": 0},
     "product": {"type": "string"},
 }
 UPSTREAM = {"type": "array", "items": object_schema(
@@ -42,6 +43,31 @@ QUANTITIES = {"type": "array", "items": object_schema(
     ("key", "quantity"),
 )}
 RECEIVED = QUANTITIES
+TRANSIT_SLOTS = {"type": "array", "items": object_schema(
+    # value is quantity x loading price; prices may be signed, as on sources.
+    {"quantity": {"type": "number", "minimum": 0}, "value": NUMBER},
+    ("quantity", "value"),
+)}
+
+
+class AtomicState:
+    """A rejected setup or step leaves the agent exactly as it was, so a host can
+    retry after a bad checkpoint or input."""
+
+    def setup(self, data_in):
+        return self._atomic(super().setup, data_in)
+
+    def step(self, data_in):
+        return self._atomic(super().step, data_in)
+
+    def _atomic(self, call, data_in):
+        before = deepcopy(self.__dict__)
+        try:
+            return call(data_in)
+        except Exception:
+            self.__dict__.clear()
+            self.__dict__.update(before)
+            raise
 
 
 class ObservationRequirements:
@@ -64,6 +90,8 @@ def state_properties(defaults):
             }}
         elif name == "throughput_capacity":
             schema = {"anyOf": [{"type": "number", "minimum": 0}, {"type": "null"}]}
+        elif name == "in_transit":
+            schema = TRANSIT_SLOTS
         elif isinstance(value, dict):
             schema = {"type": "object", "additionalProperties": {
                 "type": "number", "minimum": 0,

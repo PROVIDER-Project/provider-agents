@@ -27,7 +27,10 @@ These implementations build on the original simenv decision rules, including
 NumPy's seeded size draws, arithmetic order and early-return state patches.
 Without `orders` in the step input they still use those take rules (see
 "Orders and deliveries"); the host uses them only for the warm-up tick.
-`transit_steps` is preserved state; it does not introduce delayed delivery.
+On orders, a transport with `transit_delay` set and `transit_steps` above 0
+passes on what arrives that many steps later (see "Orders and deliveries").
+Without `transit_delay`, `transit_steps` stays descriptive state, as before.
+The take rules ignore both.
 
 OFFIS contract **2.0** adds selective operating-cost exposures and explicit
 processing throughput, processed-input and unused-offer diagnostics. See
@@ -88,7 +91,8 @@ step or pass already-scaled farm costs/yields back through setup.
   price to 0.
 - Transport: `role`, `active`, `fixed_costs`, `capacity`, `margin_transport`,
   `utilisation`, `utilisation_threshold` (default 0.8), `transit_steps`
-  (default 0). Starts at full capacity with the initial freight fee.
+  (default 0), `transit_delay` (default false), `in_transit` (default
+  empty). Starts at full capacity with the initial freight fee.
 
 All actors also expose `input_cost_shares`: semantic effect slot to baseline
 operating-cost share, finite nonnegative with total<=1. Defaults preserve
@@ -170,8 +174,10 @@ changes through `state` on the affected agent's next step.
 
 Farmer and transport reject unknown active roles. Trader and process retain
 their original unknown-role no-op behavior. Route-weight errors propagate
-to the caller. There is no dependency on the illustrative farmer that
-preceded these migrated implementations.
+to the caller. A `setup` or `step` that raises leaves the agent's state as
+it was before the call, including any `state` patch it carried, so the host
+can retry with corrected input. There is no dependency on the illustrative
+farmer that preceded these migrated implementations.
 
 ### Orders and deliveries
 
@@ -191,7 +197,8 @@ Additional step input:
   ordered from this agent in the previous step.
 - On each `upstream` record: `delivered`, what that source delivered to this
   agent in the current step, and `spare`, what the source still holds after
-  its deliveries.
+  its deliveries. `incoming` (only when above 0): what is on its way to this
+  agent through that source.
 
 Additional step output:
 
@@ -204,7 +211,11 @@ Additional step output:
   the next step.
 - `spare` (transports, on orders): what the transport can still pass on from
   its sources, the sum of their `spare` capped by its free capacity in this
-  step.
+  step. With `transit_steps` above 0 the free capacity is its capacity minus
+  what it loaded this step.
+- `incoming` (transports, on orders, only when above 0): what is on its way to
+  the transport's buyers through it, the quantity in its own `in_transit`
+  slots plus its sources' `incoming`.
 
 Additional state: `stock`, `baseline_orders` and `last_orders` (source key to
 quantity). A buyer orders its baseline from each source. What the sources
@@ -234,6 +245,27 @@ purchase price is averaged over new arrivals only. `peer_count`,
 `recipient_count`, wholesaler `base_yield` on source records, `route_weights`
 and `upstream_updates` belong to the take rules and are not used on orders.
 
+Hosts opt in to delayed delivery with `transit_delay`. Hosts that already
+pass `transit_steps` keep today's behaviour until they set it. With
+`transit_delay` set and `transit_steps` above 0 a transport on orders holds
+what arrives in `in_transit`: `transit_steps` slots, oldest first, each with
+`quantity` and `value` (quantity × price when loaded). Every step what arrives is loaded as
+the newest slot and the oldest slot is passed on, priced at its loading price
+plus the freight fee. `utilisation` is what arrived this step over effective
+capacity. Capacity caps what the transport orders, not what is already in
+transit. On the first step with an empty `in_transit` every slot is filled
+with what its buyers order in this step (the sum of `orders`) at the price of
+what arrives, or at the sources' offer price when nothing arrives, so a run
+without shocks starts in a steady state. Without a binding cap this equals
+the baseline; when a capped buyer orders less than the transport carried in
+the warm-up, the pipeline starts at the order. `in_transit` is returned only while
+the pipeline runs. The host keeps it and passes it back in `state`. A
+nonempty `in_transit`, in setup or in `state`, must hold exactly
+`transit_steps` slots; an empty one is seeded as above. Slot `value` may be
+negative, as `unit_price` may be. Without `transit_delay` or with
+`transit_steps` 0 nothing changes. Turning `transit_delay` off while slots
+hold cargo leaves that cargo in `in_transit` until it is turned on again.
+
 What a host has to do to run on orders:
 
 1. Use source and buyer keys that stay the same across steps.
@@ -241,14 +273,15 @@ What a host has to do to run on orders:
 2. Set `baseline_orders` and `last_orders` on every buyer before the first
    step. An agent without a baseline orders nothing.
 3. Pass each agent the previous step's `orders` from its buyers, and
-   `delivered`, `spare` and, if products are used, `product` on its source
-   records. For a transport source, use the `spare` it returned. When a source
-   delivers to several buyers, give each buyer only its share of the source's
-   `spare`, otherwise buyers further down count the same stock more than once.
+   `delivered`, `spare`, `incoming` and, if products are used, `product` on
+   its source records. For a transport source, use the `spare` and `incoming`
+   it returned. When a source delivers to several buyers, give each buyer only
+   its share of the source's `spare` and `incoming`, otherwise buyers further
+   down count the same stock more than once.
 4. Book the returned `deliveries` and hand the returned `orders` to the
    sources in the next step.
-5. Strip `received`, `deliveries`, `orders` and `spare` before applying the
-   returned patch to local state.
+5. Strip `received`, `deliveries`, `orders`, `spare` and `incoming` before
+   applying the returned patch to local state.
 
 #### Products
 

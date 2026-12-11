@@ -5,6 +5,7 @@ from typing import Any
 from ..abstract_provider_agent import AbstractPROVIDERAgent
 from ._common import (
     SHARED_DEFAULTS,
+    AtomicState,
     ObservationRequirements,
     allocate,
     carried,
@@ -22,7 +23,7 @@ ROLE_PROCESSOR = "processor"
 ROLE_FEED_MANUFACTURER = "feed_manufacturer"
 
 
-class ProcessProviderAgent(ObservationRequirements, AbstractPROVIDERAgent):
+class ProcessProviderAgent(AtomicState, ObservationRequirements, AbstractPROVIDERAgent):
     """Split upstream input over active peers, convert, and price output."""
 
     observation_roles = (ROLE_PROCESSOR, ROLE_FEED_MANUFACTURER)

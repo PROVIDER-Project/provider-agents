@@ -6,6 +6,7 @@ from ..abstract_provider_agent import AbstractPROVIDERAgent
 from ._common import (
     SHARED_DEFAULTS,
     UPSTREAM,
+    AtomicState,
     ObservationRequirements,
     allocate,
     carried,
@@ -26,7 +27,7 @@ WHOLESALER_SOURCE_SCHEMA = {
 }
 
 
-class TraderProviderAgent(ObservationRequirements, AbstractPROVIDERAgent):
+class TraderProviderAgent(AtomicState, ObservationRequirements, AbstractPROVIDERAgent):
     """Aggregate upstream supply and price it with overhead and margin."""
 
     observation_roles = (ROLE_WHOLESALER, ROLE_FEED_TRADER)
