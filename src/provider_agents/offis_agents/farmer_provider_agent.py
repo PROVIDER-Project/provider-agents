@@ -8,6 +8,7 @@ from ..abstract_provider_agent import AbstractPROVIDERAgent
 from ._common import (
     SHARED_DEFAULTS,
     UPSTREAM,
+    AtomicState,
     ObservationRequirements,
     allocate,
     carried,
@@ -28,7 +29,7 @@ CONSUMER_SOURCE_SCHEMA = {
 }
 
 
-class FarmerProviderAgent(ObservationRequirements, AbstractPROVIDERAgent):
+class FarmerProviderAgent(AtomicState, ObservationRequirements, AbstractPROVIDERAgent):
     """Initialize with parameters; step with effects and per-source recipient counts."""
 
     observation_roles = (ROLE_PRODUCER, ROLE_CONSUMER)

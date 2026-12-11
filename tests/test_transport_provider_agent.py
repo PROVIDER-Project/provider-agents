@@ -336,6 +336,54 @@ def test_step_rejects_a_checkpoint_of_the_wrong_length(delay):
              state={"transit_steps": 2, "in_transit": [SLOT] * 3})
 
 
+def test_a_rejected_checkpoint_keeps_the_live_pipeline():
+    agent = pipeline(3)
+    ship(agent, 70.0)
+    ship(agent, 10.0)
+    ship(agent, 20.0)
+    queue = [dict(slot) for slot in agent.in_transit]
+    assert [slot["quantity"] for slot in queue] == [70.0, 10.0, 20.0]
+    with pytest.raises(ValueError, match="in_transit holds 1 slots"):
+        ship(agent, 30.0, state={"in_transit": [SLOT]})
+    assert agent.in_transit == queue
+    result = ship(agent, 30.0)
+    assert result["quantity_available"] == 70.0
+    assert [slot["quantity"] for slot in result["in_transit"]] == [10.0, 20.0, 30.0]
+
+
+def test_a_rejected_transit_steps_change_keeps_the_live_pipeline():
+    agent = pipeline(3)
+    ship(agent, 70.0)
+    queue = [dict(slot) for slot in agent.in_transit]
+    with pytest.raises(ValueError, match="transit_steps is 2"):
+        ship(agent, 30.0, state={"transit_steps": 2})
+    assert (agent.transit_steps, agent.in_transit) == (3, queue)
+    assert ship(agent, 30.0)["quantity_available"] == 70.0
+
+
+def test_a_rejected_setup_keeps_the_live_pipeline():
+    agent = pipeline(3)
+    ship(agent, 70.0)
+    before = copy.deepcopy(agent.__dict__)
+    with pytest.raises(ValueError, match="in_transit holds"):
+        agent.setup({"role": "sea_transport", "transit_steps": 3, "transit_delay": True,
+                     "in_transit": [SLOT]})
+    assert agent.__dict__ == before
+
+
+def test_turning_the_delay_off_keeps_the_cargo_until_it_is_on_again():
+    agent = pipeline(2)
+    ship(agent, 70.0)
+    ship(agent, 10.0)
+    off = ship(agent, 40.0, state={"transit_delay": False})
+    assert off["quantity_available"] == 40.0
+    assert "in_transit" not in off
+    assert [slot["quantity"] for slot in agent.in_transit] == [70.0, 10.0]
+    on = ship(agent, 50.0, state={"transit_delay": True})
+    assert on["quantity_available"] == 70.0
+    assert [slot["quantity"] for slot in on["in_transit"]] == [10.0, 50.0]
+
+
 def test_a_checkpoint_of_the_right_length_resumes_and_empty_seeds():
     agent = pipeline(3)
     restored = [{"quantity": 10.0, "value": 100.0}, SLOT, SLOT]

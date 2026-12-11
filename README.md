@@ -174,8 +174,10 @@ changes through `state` on the affected agent's next step.
 
 Farmer and transport reject unknown active roles. Trader and process retain
 their original unknown-role no-op behavior. Route-weight errors propagate
-to the caller. There is no dependency on the illustrative farmer that
-preceded these migrated implementations.
+to the caller. A `setup` or `step` that raises leaves the agent's state as
+it was before the call, including any `state` patch it carried, so the host
+can retry with corrected input. There is no dependency on the illustrative
+farmer that preceded these migrated implementations.
 
 ### Orders and deliveries
 
@@ -261,7 +263,8 @@ the pipeline runs. The host keeps it and passes it back in `state`. A
 nonempty `in_transit`, in setup or in `state`, must hold exactly
 `transit_steps` slots; an empty one is seeded as above. Slot `value` may be
 negative, as `unit_price` may be. Without `transit_delay` or with
-`transit_steps` 0 nothing changes.
+`transit_steps` 0 nothing changes. Turning `transit_delay` off while slots
+hold cargo leaves that cargo in `in_transit` until it is turned on again.
 
 What a host has to do to run on orders:
 

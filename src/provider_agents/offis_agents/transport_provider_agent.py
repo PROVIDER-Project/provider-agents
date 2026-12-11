@@ -7,6 +7,7 @@ from ..abstract_provider_agent import AbstractPROVIDERAgent
 from ._common import (
     NUMBER,
     SHARED_DEFAULTS,
+    AtomicState,
     ObservationRequirements,
     effective,
     initialize,
@@ -31,7 +32,7 @@ UPDATE_SCHEMA = object_schema({
 }, ("key", "quantity_available"))
 
 
-class TransportProviderAgent(ObservationRequirements, AbstractPROVIDERAgent):
+class TransportProviderAgent(AtomicState, ObservationRequirements, AbstractPROVIDERAgent):
     """Select movement behavior from graph metadata and return explicit source patches."""
 
     observation_roles = (ROLE_LAND_TRANSPORT, ROLE_SEA_TRANSPORT)
